@@ -9,17 +9,17 @@
 ```bash
 apt-get update
 apt-get install -y curl ca-certificates
-curl -fsSL https://raw.githubusercontent.com/Scworch/vpn-setup/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Scworch/vpn-setup/main/install.sh -o /root/vpn-setup-install.sh && bash /root/vpn-setup-install.sh
 ```
 
-Это минимальная подготовка: установить `curl` и корневые сертификаты, затем скачать и запустить скрипт. Поскольку вы уже вошли как `root`, используйте `bash` без `sudo` — `sudo` на минимальном сервере может быть не установлен.
+Это минимальная подготовка: установить `curl` и корневые сертификаты, затем одной командой скачать и запустить скрипт. Запуск из файла оставляет SSH-терминал доступным для ввода ответов в меню. Поскольку вы уже вошли как `root`, используйте `bash` без `sudo` — `sudo` на минимальном сервере может быть не установлен.
 
 Если вы подключились под обычным пользователем с настроенным `sudo`, используйте:
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y curl ca-certificates
-curl -fsSL https://raw.githubusercontent.com/Scworch/vpn-setup/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Scworch/vpn-setup/main/install.sh -o ./vpn-setup-install.sh && sudo bash ./vpn-setup-install.sh
 ```
 
 Перед запуском удалённого скрипта с правами root безопаснее проверить его содержимое.
