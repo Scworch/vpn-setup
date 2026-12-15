@@ -6,6 +6,7 @@ umask 077
 readonly XRAY_CONFIG="/usr/local/etc/xray/config.json"
 readonly XRAY_INSTALLER_URL="https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh"
 readonly AWG_INSTALLER_URL="https://github.com/bivlked/amneziawg-installer/releases/latest/download/install_amneziawg.sh"
+readonly AWG_INSTALLER_PATH="/root/vpn-setup/install_amneziawg.sh"
 
 tmp_dir=""
 
@@ -239,7 +240,17 @@ install_amneziawg() {
   tmp_dir="$(mktemp -d)"
   local installer="$tmp_dir/install_amneziawg.sh"
   download "$AWG_INSTALLER_URL" "$installer"
-  bash "$installer" "${installer_args[@]}"
+  install -d -m 700 /root/vpn-setup
+  install -m 700 "$installer" "$AWG_INSTALLER_PATH"
+
+  printf '\nУстановщик AmneziaWG сохранён в %s.\n' "$AWG_INSTALLER_PATH"
+  printf 'Для продолжения после перезагрузки выполните:\n  bash %s' "$AWG_INSTALLER_PATH"
+  if (( ${#installer_args[@]} > 0 )); then
+    printf ' %q' "${installer_args[@]}"
+  fi
+  printf '\n\n'
+
+  bash "$AWG_INSTALLER_PATH" "${installer_args[@]}"
 }
 
 main() {
