@@ -21,6 +21,14 @@ die() {
   exit 1
 }
 
+prompt_read() {
+  local prompt_text="$1"
+  local variable_name="$2"
+  [[ -r /dev/tty ]] || die "Интерактивный ввод требует SSH-терминал."
+  read -r -p "$prompt_text" "$variable_name" </dev/tty ||
+    die "Не удалось прочитать ответ из терминала."
+}
+
 require_root() {
   [[ "${EUID:-$(id -u)}" -eq 0 ]] || die "Запустите скрипт от root: sudo bash install.sh"
 }
@@ -62,12 +70,12 @@ install_xray_reality() {
 
   endpoint="$(curl --ipv4 --fail --silent --show-error --max-time 8 https://api.ipify.org 2>/dev/null || true)"
   if [[ -z "$endpoint" ]]; then
-    read -r -p "Публичный IPv4 или DNS-адрес сервера: " endpoint
+    prompt_read "Публичный IPv4 или DNS-адрес сервера: " endpoint
   else
     printf 'Обнаружен адрес сервера: %s\n' "$endpoint"
-    read -r -p "Использовать его? [1=да / 2=ввести другой] " answer
+    prompt_read "Использовать его? [1=да / 2=ввести другой] " answer
     if [[ "$answer" == "2" ]]; then
-      read -r -p "Публичный IPv4 или DNS-адрес сервера: " endpoint
+      prompt_read "Публичный IPv4 или DNS-адрес сервера: " endpoint
     elif [[ "$answer" != "1" && -n "$answer" ]]; then
       die "Выберите 1 или 2."
     fi
@@ -80,19 +88,19 @@ install_xray_reality() {
   printf '  2) www.apple.com\n'
   printf '  3) www.cloudflare.com\n'
   printf '  4) Ввести свой домен\n'
-  read -r -p "Номер [1]: " sni_choice
+  prompt_read "Номер [1]: " sni_choice
   sni_choice="${sni_choice:-1}"
   case "$sni_choice" in
     1) sni="www.microsoft.com" ;;
     2) sni="www.apple.com" ;;
     3) sni="www.cloudflare.com" ;;
-    4) read -r -p "Домен SNI (TLS 1.3, порт 443): " sni ;;
+    4) prompt_read "Домен SNI (TLS 1.3, порт 443): " sni ;;
     *) die "Выберите номер от 1 до 4." ;;
   esac
   [[ "$sni" =~ ^[A-Za-z0-9.-]+$ && "$sni" == *.* && "$sni" != .* && "$sni" != *. && "$sni" != *..* ]] ||
     die "Укажите корректное DNS-имя для SNI."
 
-  read -r -p "Порт TCP [443]: " port
+  prompt_read "Порт TCP [443]: " port
   port="${port:-443}"
   [[ "$port" =~ ^[0-9]{1,5}$ ]] || die "Порт должен быть числом от 1 до 65535."
   local port_number=$((10#$port))
@@ -213,13 +221,13 @@ install_amneziawg() {
 
   printf '\nБудет запущен сторонний установщик AmneziaWG:\n%s\n' "$AWG_INSTALLER_URL"
   printf 'Он работает с правами root и может изменить пакеты, настройки сети и firewall; изучите его README перед продолжением.\n'
-  read -r -p "Продолжить? [1=да / 2=нет] " answer
+  prompt_read "Продолжить? [1=да / 2=нет] " answer
   [[ "$answer" == "1" ]] || die "Установка отменена."
 
   printf '\nВыберите версию протокола:\n'
   printf '  1) Только AmneziaWG 3.1 (остановиться, если система не поддерживает)\n'
   printf '  2) Автовыбор (3.1, если поддерживается; иначе совместимая версия)\n'
-  read -r -p "Номер [1]: " protocol_choice
+  prompt_read "Номер [1]: " protocol_choice
   protocol_choice="${protocol_choice:-1}"
   local -a installer_args=()
   case "$protocol_choice" in
@@ -241,7 +249,7 @@ main() {
   printf '  1) Xray + VLESS + REALITY (ссылка для NekoBox и совместимых клиентов)\n'
   printf '  2) AmneziaWG 3.1 (конфиг/ссылка для совместимого клиента Amnezia)\n'
   printf '  0) Выход\n'
-  read -r -p "Выберите номер: " choice
+  prompt_read "Выберите номер: " choice
 
   case "$choice" in
     1) install_xray_reality ;;
