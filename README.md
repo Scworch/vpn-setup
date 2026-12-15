@@ -2,13 +2,22 @@
 
 Интерактивный установщик VPN-сервера для чистого VPS с Debian или Ubuntu. Вместо ручного набора команд — меню с выбором по цифрам.
 
-## Установка
+## Быстрый запуск одной командой
 
-Подключитесь к своему VPS по SSH и выполните:
+Подключитесь к VPS по SSH и выполните:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Scworch/vpn-setup/main/install.sh | sudo bash
+```
+
+Команда скачивает `install.sh` и сразу запускает его от root. Это удобно, но перед запуском удалённого скрипта с правами root безопаснее проверить его содержимое.
+
+## Установка с предварительным просмотром
 
 ```bash
 git clone https://github.com/Scworch/vpn-setup.git
 cd vpn-setup
+less install.sh
 sudo bash install.sh
 ```
 
