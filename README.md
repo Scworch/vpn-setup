@@ -4,13 +4,25 @@
 
 ## Быстрый запуск одной командой
 
-Подключитесь к VPS по SSH и выполните:
+Подключитесь к VPS по SSH. Для нового сервера войдите как `root` и выполните:
 
 ```bash
+apt-get update
+apt-get install -y curl ca-certificates
+curl -fsSL https://raw.githubusercontent.com/Scworch/vpn-setup/main/install.sh | bash
+```
+
+Это минимальная подготовка: установить `curl` и корневые сертификаты, затем скачать и запустить скрипт. Поскольку вы уже вошли как `root`, используйте `bash` без `sudo` — `sudo` на минимальном сервере может быть не установлен.
+
+Если вы подключились под обычным пользователем с настроенным `sudo`, используйте:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y curl ca-certificates
 curl -fsSL https://raw.githubusercontent.com/Scworch/vpn-setup/main/install.sh | sudo bash
 ```
 
-Команда скачивает `install.sh` и сразу запускает его от root. Это удобно, но перед запуском удалённого скрипта с правами root безопаснее проверить его содержимое.
+Перед запуском удалённого скрипта с правами root безопаснее проверить его содержимое.
 
 ## Установка с предварительным просмотром
 
@@ -18,8 +30,10 @@ curl -fsSL https://raw.githubusercontent.com/Scworch/vpn-setup/main/install.sh |
 git clone https://github.com/Scworch/vpn-setup.git
 cd vpn-setup
 less install.sh
-sudo bash install.sh
+bash install.sh
 ```
+
+Команды в этом примере рассчитаны на вход под `root`. Обычному пользователю запускайте установщик через `sudo bash install.sh`.
 
 В меню выберите:
 
