@@ -185,7 +185,7 @@ install_xray_reality() {
   installer="$tmp_dir/xray-install.sh"
   printf '\nЗагружается официальный установщик Xray: %s\n' "$XRAY_INSTALLER_URL"
   download "$XRAY_INSTALLER_URL" "$installer"
-  bash "$installer" install
+  bash "$installer" install --force
 
   command -v xray >/dev/null 2>&1 || [[ -x /usr/local/bin/xray ]] ||
     die "Официальный установщик завершился, но бинарный файл Xray не найден."
@@ -196,9 +196,9 @@ install_xray_reality() {
   [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] || die "Xray вернул некорректный UUID."
   key_output="$("$xray_bin" x25519)"
   private_key="$(printf '%s\n' "$key_output" | sed -nE 's/^[[:space:]]*Private(Key| key):[[:space:]]*//Ip' | head -n 1)"
-  public_key="$(printf '%s\n' "$key_output" | sed -nE 's/^[[:space:]]*(Password[[:space:]]+\()?Public(Key| key)\)?:[[:space:]]*//Ip' | head -n 1)"
+  public_key="$(printf '%s\n' "$key_output" | sed -nE 's/^[[:space:]]*(Password([[:space:]]+\(PublicKey\))?|Public(Key| key)):[[:space:]]*//Ip' | head -n 1)"
   [[ -n "$private_key" && -n "$public_key" ]] ||
-    die "Xray не вернул ожидаемые PrivateKey и PublicKey (современный Xray выводит публичный ключ как Password (PublicKey)). Проверьте версию: $xray_bin version."
+    die "Xray не вернул ожидаемые PrivateKey и Password/PublicKey. Проверьте версию и вывод команды: $xray_bin x25519."
   [[ "$private_key" =~ ^[A-Za-z0-9_-]+$ && "$public_key" =~ ^[A-Za-z0-9_-]+$ ]] ||
     die "Xray вернул ключи в неожиданном формате."
   short_id="$(openssl rand -hex 8)"
