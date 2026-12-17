@@ -196,8 +196,9 @@ install_xray_reality() {
   [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] || die "Xray вернул некорректный UUID."
   key_output="$("$xray_bin" x25519)"
   private_key="$(printf '%s\n' "$key_output" | sed -nE 's/^[[:space:]]*Private(Key| key):[[:space:]]*//Ip' | head -n 1)"
-  public_key="$(printf '%s\n' "$key_output" | sed -nE 's/^[[:space:]]*Public(Key| key):[[:space:]]*//Ip' | head -n 1)"
-  [[ -n "$private_key" && -n "$public_key" ]] || die "Не удалось получить ключи REALITY из Xray."
+  public_key="$(printf '%s\n' "$key_output" | sed -nE 's/^[[:space:]]*(Password[[:space:]]+\()?Public(Key| key)\)?:[[:space:]]*//Ip' | head -n 1)"
+  [[ -n "$private_key" && -n "$public_key" ]] ||
+    die "Xray не вернул ожидаемые PrivateKey и PublicKey (современный Xray выводит публичный ключ как Password (PublicKey)). Проверьте версию: $xray_bin version."
   [[ "$private_key" =~ ^[A-Za-z0-9_-]+$ && "$public_key" =~ ^[A-Za-z0-9_-]+$ ]] ||
     die "Xray вернул ключи в неожиданном формате."
   short_id="$(openssl rand -hex 8)"
