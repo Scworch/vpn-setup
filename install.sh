@@ -7,8 +7,16 @@ readonly XRAY_CONFIG="/usr/local/etc/xray/config.json"
 readonly XRAY_INSTALLER_URL="https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh"
 readonly AWG_INSTALLER_URL="https://github.com/bivlked/amneziawg-installer/releases/latest/download/install_amneziawg.sh"
 readonly AWG_INSTALLER_PATH="/root/vpn-setup/install_amneziawg.sh"
+readonly MTPROXY_REPOSITORY="https://github.com/TelegramMessenger/MTProxy.git"
+readonly MTPROXY_CONFIG_DIR="/etc/mtproxy"
+readonly MTPROXY_SERVICE="/etc/systemd/system/mtproto-proxy.service"
+readonly MTPROXY_BINARY="/usr/local/bin/mtproto-proxy"
 
 tmp_dir=""
+xray_port=""
+mtproto_port=""
+server_endpoint=""
+awg_installer_args=()
 
 cleanup() {
   if [[ -n "$tmp_dir" && -d "$tmp_dir" ]]; then
@@ -16,6 +24,13 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+
+cleanup_tmp_dir() {
+  if [[ -n "$tmp_dir" && -d "$tmp_dir" ]]; then
+    rm -rf -- "$tmp_dir"
+  fi
+  tmp_dir=""
+}
 
 die() {
   printf 'Ошибка: %s\n' "$*" >&2
@@ -50,39 +65,86 @@ download() {
   [[ -s "$destination" ]] || die "Загруженный файл пуст: $url"
 }
 
-install_xray_reality() {
-  require_debian_or_ubuntu
-  command -v apt-get >/dev/null 2>&1 || die "Для установки зависимостей нужен apt-get."
+validate_port() {
+  local value="$1"
+  [[ "$value" =~ ^[0-9]{1,5}$ ]] || die "Порт должен быть числом от 1 до 65535."
+  local number=$((10#$value))
+  (( number >= 1 && number <= 65535 )) || die "Порт должен быть числом от 1 до 65535."
+  printf '%s' "$number"
+}
 
+ensure_tcp_port_free() {
+  local port="$1"
+  command -v ss >/dev/null 2>&1 || die "Для проверки портов установите пакет iproute2."
+  if ss -H -ltn "sport = :$port" | grep -q .; then
+    die "TCP-порт $port уже занят. Выберите другой порт или остановите службу, которая его использует."
+  fi
+}
+
+open_tcp_firewall_port() {
+  local port="$1"
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    ufw allow "$port/tcp" >/dev/null
+  elif command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
+    firewall-cmd --permanent --add-port="$port/tcp" >/dev/null
+    firewall-cmd --reload >/dev/null
+  else
+    printf 'Откройте TCP-порт %s в firewall VPS/облака, если он включён.\n' "$port"
+  fi
+}
+
+preflight_xray() {
   if [[ -e "$XRAY_CONFIG" ]]; then
     local current_config
     current_config="$(tr -d '[:space:]' < "$XRAY_CONFIG")"
     [[ "$current_config" == "{}" ]] ||
       die "Уже существует конфигурация Xray: $XRAY_CONFIG. Сначала сохраните её и настройте вручную."
   fi
+}
+
+preflight_mtproto() {
+  [[ ! -e "$MTPROXY_CONFIG_DIR" && ! -e "$MTPROXY_SERVICE" && ! -e "$MTPROXY_BINARY" ]] ||
+    die "Уже найдена установка MTProto; существующие файлы не будут перезаписаны."
+  systemctl cat mtproto-proxy.service >/dev/null 2>&1 &&
+    die "Служба mtproto-proxy.service уже существует; существующая установка не будет изменена."
+  if getent passwd mtproxy >/dev/null 2>&1 || getent group mtproxy >/dev/null 2>&1; then
+    die "Пользователь или группа mtproxy уже существуют; мастер не будет использовать чужую системную учётную запись."
+  fi
+}
+
+prompt_server_endpoint() {
+  local detected_address=""
+  if command -v curl >/dev/null 2>&1; then
+    detected_address="$(curl --ipv4 --fail --silent --show-error --max-time 8 https://api.ipify.org 2>/dev/null || true)"
+  fi
+  if [[ -z "$detected_address" ]]; then
+    prompt_read "Публичный IPv4 или DNS-адрес сервера: " server_endpoint
+  else
+    printf 'Обнаружен адрес сервера: %s\n' "$detected_address"
+    prompt_read "Использовать его? [1=да / 2=ввести другой] " answer
+    if [[ "$answer" == "2" ]]; then
+      prompt_read "Публичный IPv4 или DNS-адрес сервера: " server_endpoint
+    elif [[ "$answer" == "1" || -z "$answer" ]]; then
+      server_endpoint="$detected_address"
+    else
+      die "Выберите 1 или 2."
+    fi
+  fi
+  [[ "$server_endpoint" =~ ^[A-Za-z0-9.-]+$ && "$server_endpoint" == *.* && "$server_endpoint" != .* && "$server_endpoint" != *. && "$server_endpoint" != *..* ]] ||
+    die "Укажите корректный IPv4-адрес или DNS-имя без порта."
+}
+
+install_xray_reality() {
+  require_debian_or_ubuntu
+  command -v apt-get >/dev/null 2>&1 || die "Для установки зависимостей нужен apt-get."
 
   if ! command -v curl >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
     apt-get update
     DEBIAN_FRONTEND=noninteractive apt-get install -y curl openssl
   fi
 
-  local endpoint port sni_choice sni uuid key_output private_key public_key short_id
+  local port_number sni_choice sni uuid key_output private_key public_key short_id
   local installer config_tmp link_file
-
-  endpoint="$(curl --ipv4 --fail --silent --show-error --max-time 8 https://api.ipify.org 2>/dev/null || true)"
-  if [[ -z "$endpoint" ]]; then
-    prompt_read "Публичный IPv4 или DNS-адрес сервера: " endpoint
-  else
-    printf 'Обнаружен адрес сервера: %s\n' "$endpoint"
-    prompt_read "Использовать его? [1=да / 2=ввести другой] " answer
-    if [[ "$answer" == "2" ]]; then
-      prompt_read "Публичный IPv4 или DNS-адрес сервера: " endpoint
-    elif [[ "$answer" != "1" && -n "$answer" ]]; then
-      die "Выберите 1 или 2."
-    fi
-  fi
-  [[ "$endpoint" =~ ^[A-Za-z0-9.-]+$ && "$endpoint" == *.* && "$endpoint" != .* && "$endpoint" != *. && "$endpoint" != *..* ]] ||
-    die "Укажите корректный IPv4-адрес или DNS-имя без порта."
 
   printf '\nВыберите SNI для REALITY:\n'
   printf '  1) www.microsoft.com\n'
@@ -101,11 +163,7 @@ install_xray_reality() {
   [[ "$sni" =~ ^[A-Za-z0-9.-]+$ && "$sni" == *.* && "$sni" != .* && "$sni" != *. && "$sni" != *..* ]] ||
     die "Укажите корректное DNS-имя для SNI."
 
-  prompt_read "Порт TCP [443]: " port
-  port="${port:-443}"
-  [[ "$port" =~ ^[0-9]{1,5}$ ]] || die "Порт должен быть числом от 1 до 65535."
-  local port_number=$((10#$port))
-  (( port_number >= 1 && port_number <= 65535 )) || die "Порт должен быть числом от 1 до 65535."
+  port_number="$xray_port"
 
   tmp_dir="$(mktemp -d)"
   installer="$tmp_dir/xray-install.sh"
@@ -190,20 +248,13 @@ EOF
     die "Служба Xray не запустилась."
   fi
 
-  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    ufw allow "$port_number/tcp" >/dev/null
-  elif command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
-    firewall-cmd --permanent --add-port="$port_number/tcp" >/dev/null
-    firewall-cmd --reload >/dev/null
-  else
-    printf 'Откройте TCP-порт %s в firewall VPS/облака, если он включён.\n' "$port_number"
-  fi
+  open_tcp_firewall_port "$port_number"
 
   mkdir -p /root/vpn-setup
   chmod 700 /root/vpn-setup
   link_file="/root/vpn-setup/vless-reality-$(date +%Y%m%d-%H%M%S).txt"
   printf 'vless://%s@%s:%s?encryption=none&flow=xtls-rprx-vision&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=tcp#vpn-setup\n' \
-    "$uuid" "$endpoint" "$port_number" "$sni" "$public_key" "$short_id" > "$link_file"
+    "$uuid" "$server_endpoint" "$port_number" "$sni" "$public_key" "$short_id" > "$link_file"
   chmod 600 "$link_file"
 
   printf '\nXray VLESS + REALITY запущен.\n'
@@ -211,15 +262,92 @@ EOF
   cat "$link_file"
   printf '\n\nКопия ссылки сохранена в %s (доступ только root).\n' "$link_file"
   printf 'Ссылка содержит секрет доступа — не публикуйте её и не отправляйте посторонним.\n'
+  cleanup_tmp_dir
 }
 
-install_amneziawg() {
+install_mtproto_proxy() {
   require_debian_or_ubuntu
-  if ! command -v curl >/dev/null 2>&1; then
+  command -v apt-get >/dev/null 2>&1 || die "Для установки зависимостей нужен apt-get."
+
+  if ! command -v curl >/dev/null 2>&1 ||
+    ! command -v openssl >/dev/null 2>&1 ||
+    ! command -v git >/dev/null 2>&1 ||
+    ! command -v make >/dev/null 2>&1 ||
+    ! command -v cc >/dev/null 2>&1 ||
+    [[ ! -f /usr/include/openssl/ssl.h || ! -f /usr/include/zlib.h ]]; then
     apt-get update
-    DEBIAN_FRONTEND=noninteractive apt-get install -y curl
+    DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential curl git libssl-dev openssl zlib1g-dev
   fi
 
+  tmp_dir="$(mktemp -d)"
+  local source_dir="$tmp_dir/MTProxy"
+  local proxy_secret="$tmp_dir/proxy-secret"
+  local proxy_config="$tmp_dir/proxy-multi.conf"
+  local client_secret binary link_file
+
+  printf '\nЗагружается официальный исходный код MTProxy: %s\n' "$MTPROXY_REPOSITORY"
+  git clone --depth 1 "$MTPROXY_REPOSITORY" "$source_dir"
+  make -C "$source_dir" -j2
+  binary="$source_dir/objs/bin/mtproto-proxy"
+  [[ -x "$binary" ]] || die "Сборка MTProxy завершилась, но бинарный файл не найден."
+
+  download "https://core.telegram.org/getProxySecret" "$proxy_secret"
+  download "https://core.telegram.org/getProxyConfig" "$proxy_config"
+  (( $(wc -c < "$proxy_secret") >= 16 )) || die "Telegram вернул некорректный proxy-secret."
+  client_secret="$(openssl rand -hex 16)"
+
+  useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin mtproxy
+  install -d -o root -g mtproxy -m 750 "$MTPROXY_CONFIG_DIR"
+  install -o root -g mtproxy -m 640 "$proxy_secret" "$MTPROXY_CONFIG_DIR/proxy-secret"
+  install -o root -g mtproxy -m 640 "$proxy_config" "$MTPROXY_CONFIG_DIR/proxy-multi.conf"
+  install -o root -g root -m 755 "$binary" "$MTPROXY_BINARY"
+  cat > "$tmp_dir/mtproto-proxy.service" <<EOF
+[Unit]
+Description=Telegram MTProto Proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mtproxy
+Group=mtproxy
+ExecStart=$MTPROXY_BINARY -H $mtproto_port -S $client_secret --aes-pwd $MTPROXY_CONFIG_DIR/proxy-secret $MTPROXY_CONFIG_DIR/proxy-multi.conf -M 1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  install -o root -g root -m 644 "$tmp_dir/mtproto-proxy.service" "$MTPROXY_SERVICE"
+  systemctl daemon-reload
+  if ! systemctl enable --now mtproto-proxy.service; then
+    journalctl -u mtproto-proxy.service -n 30 --no-pager >&2 || true
+    die "Не удалось включить или запустить службу MTProto Proxy."
+  fi
+  if ! systemctl is-active --quiet mtproto-proxy.service; then
+    journalctl -u mtproto-proxy.service -n 30 --no-pager >&2 || true
+    die "Служба MTProto Proxy не запустилась."
+  fi
+  open_tcp_firewall_port "$mtproto_port"
+
+  install -d -m 700 /root/vpn-setup
+  link_file="/root/vpn-setup/mtproto-proxy-$(date +%Y%m%d-%H%M%S).txt"
+  printf 'tg://proxy?server=%s&port=%s&secret=%s\n' "$server_endpoint" "$mtproto_port" "$client_secret" > "$link_file"
+  chmod 600 "$link_file"
+  printf '\nMTProto Proxy запущен.\nСсылка для Telegram:\n\n'
+  cat "$link_file"
+  printf '\nКопия ссылки сохранена в %s (доступ только root).\n' "$link_file"
+  printf 'Ссылка содержит секрет доступа — не публикуйте её и не отправляйте посторонним.\n'
+  cleanup_tmp_dir
+}
+
+prepare_amneziawg() {
   printf '\nБудет запущен сторонний установщик AmneziaWG:\n%s\n' "$AWG_INSTALLER_URL"
   printf 'Он работает с правами root и может изменить пакеты, настройки сети и firewall; изучите его README перед продолжением.\n'
   prompt_read "Продолжить? [1=да / 2=нет] " answer
@@ -230,12 +358,19 @@ install_amneziawg() {
   printf '  2) Автовыбор (3.1, если поддерживается; иначе совместимая версия)\n'
   prompt_read "Номер [1]: " protocol_choice
   protocol_choice="${protocol_choice:-1}"
-  local -a installer_args=()
   case "$protocol_choice" in
-    1) installer_args+=(--protocol=3.1) ;;
+    1) awg_installer_args+=(--protocol=3.1) ;;
     2) ;;
     *) die "Выберите 1 или 2." ;;
   esac
+}
+
+install_amneziawg() {
+  require_debian_or_ubuntu
+  if ! command -v curl >/dev/null 2>&1; then
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y curl
+  fi
 
   tmp_dir="$(mktemp -d)"
   local installer="$tmp_dir/install_amneziawg.sh"
@@ -245,12 +380,13 @@ install_amneziawg() {
 
   printf '\nУстановщик AmneziaWG сохранён в %s.\n' "$AWG_INSTALLER_PATH"
   printf 'Для продолжения после перезагрузки выполните:\n  bash %s' "$AWG_INSTALLER_PATH"
-  if (( ${#installer_args[@]} > 0 )); then
-    printf ' %q' "${installer_args[@]}"
+  if (( ${#awg_installer_args[@]} > 0 )); then
+    printf ' %q' "${awg_installer_args[@]}"
   fi
   printf '\n\n'
 
-  bash "$AWG_INSTALLER_PATH" "${installer_args[@]}"
+  bash "$AWG_INSTALLER_PATH" "${awg_installer_args[@]}"
+  cleanup_tmp_dir
 }
 
 main() {
@@ -259,15 +395,76 @@ main() {
   printf 'VPN Setup — мастер установки для Debian/Ubuntu\n\n'
   printf '  1) Xray + VLESS + REALITY (ссылка для NekoBox и совместимых клиентов)\n'
   printf '  2) AmneziaWG 3.1 (конфиг/ссылка для совместимого клиента Amnezia)\n'
+  printf '  3) MTProto Proxy для Telegram\n'
+  printf 'Можно выбрать несколько вариантов, например: 1,3 или 1 2 3.\n'
   printf '  0) Выход\n'
-  prompt_read "Выберите номер: " choice
+  prompt_read "Выберите номер или несколько через запятую: " selection
 
-  case "$choice" in
-    1) install_xray_reality ;;
-    2) install_amneziawg ;;
-    0) printf 'Выход.\n' ;;
-    *) die "Выберите 1, 2 или 0." ;;
-  esac
+  if [[ "$selection" == "0" ]]; then
+    printf 'Выход.\n'
+    return
+  fi
+  selection="${selection//,/ }"
+  local -a selected_services=()
+  read -r -a selected_services <<< "$selection"
+  (( ${#selected_services[@]} > 0 )) || die "Выберите хотя бы один вариант."
+
+  local install_xray=0 install_amneziawg=0 install_mtproto=0 selected
+  for selected in "${selected_services[@]}"; do
+    case "$selected" in
+      1)
+        (( install_xray == 0 )) || die "Вариант Xray указан несколько раз."
+        install_xray=1
+        ;;
+      2)
+        (( install_amneziawg == 0 )) || die "Вариант AmneziaWG указан несколько раз."
+        install_amneziawg=1
+        ;;
+      3)
+        (( install_mtproto == 0 )) || die "Вариант MTProto указан несколько раз."
+        install_mtproto=1
+        ;;
+      *) die "Допустимы варианты 1, 2, 3 или 0 для выхода." ;;
+    esac
+  done
+
+  require_debian_or_ubuntu
+  if (( install_xray )); then
+    preflight_xray
+    local default_xray_port=443 port_input
+    if (( install_mtproto )); then
+      default_xray_port=443
+    fi
+    prompt_read "Порт TCP для Xray [$default_xray_port]: " port_input
+    xray_port="$(validate_port "${port_input:-$default_xray_port}")"
+  fi
+  if (( install_mtproto )); then
+    preflight_mtproto
+    local default_mtproto_port=443 port_input
+    if (( install_xray )); then
+      default_mtproto_port=8443
+    fi
+    prompt_read "Порт TCP для MTProto [$default_mtproto_port]: " port_input
+    mtproto_port="$(validate_port "${port_input:-$default_mtproto_port}")"
+  fi
+
+  if (( install_xray && install_mtproto )); then
+    [[ "$xray_port" != "$mtproto_port" ]] ||
+      die "Xray и MTProto не могут использовать один TCP-порт. Выберите разные порты."
+  fi
+  if (( install_xray )); then ensure_tcp_port_free "$xray_port"; fi
+  if (( install_mtproto )); then ensure_tcp_port_free "$mtproto_port"; fi
+
+  if (( install_xray || install_mtproto )); then
+    prompt_server_endpoint
+  fi
+  if (( install_amneziawg )); then
+    prepare_amneziawg
+  fi
+
+  if (( install_xray )); then install_xray_reality; fi
+  if (( install_mtproto )); then install_mtproto_proxy; fi
+  if (( install_amneziawg )); then install_amneziawg; fi
 }
 
 main "$@"
