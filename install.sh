@@ -136,6 +136,12 @@ prompt_server_endpoint() {
     die "Укажите корректный IPv4-адрес или DNS-имя без порта."
 }
 
+is_valid_sni() {
+  local hostname="$1"
+  (( ${#hostname} <= 253 )) &&
+    [[ "$hostname" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]
+}
+
 install_xray_reality() {
   require_debian_or_ubuntu
   command -v apt-get >/dev/null 2>&1 || die "Для установки зависимостей нужен apt-get."
@@ -148,22 +154,30 @@ install_xray_reality() {
   local port_number sni_choice sni uuid key_output private_key public_key short_id
   local installer config_tmp
 
-  printf '\nВыберите SNI для REALITY:\n'
-  printf '  1) www.microsoft.com\n'
-  printf '  2) www.apple.com\n'
-  printf '  3) www.cloudflare.com\n'
-  printf '  4) Ввести свой домен\n'
-  prompt_read "Номер [1]: " sni_choice
-  sni_choice="${sni_choice:-1}"
-  case "$sni_choice" in
-    1) sni="www.microsoft.com" ;;
-    2) sni="www.apple.com" ;;
-    3) sni="www.cloudflare.com" ;;
-    4) prompt_read "Домен SNI (TLS 1.3, порт 443): " sni ;;
-    *) die "Выберите номер от 1 до 4." ;;
-  esac
-  [[ "$sni" =~ ^[A-Za-z0-9.-]+$ && "$sni" == *.* && "$sni" != .* && "$sni" != *. && "$sni" != *..* ]] ||
-    die "Укажите корректное DNS-имя для SNI."
+  while true; do
+    printf '\nВыберите SNI для REALITY:\n'
+    printf '  1) www.microsoft.com\n'
+    printf '  2) www.apple.com\n'
+    printf '  3) www.cloudflare.com\n'
+    printf '  4) Ввести свой домен\n'
+    prompt_read "Номер [1]: " sni_choice
+    sni_choice="${sni_choice:-1}"
+    case "$sni_choice" in
+      1) sni="www.microsoft.com"; break ;;
+      2) sni="www.apple.com"; break ;;
+      3) sni="www.cloudflare.com"; break ;;
+      4)
+        prompt_read "Домен SNI (TLS 1.3, порт 443): " sni
+        sni="${sni#"${sni%%[![:space:]]*}"}"
+        sni="${sni%"${sni##*[![:space:]]}"}"
+        if is_valid_sni "$sni"; then
+          break
+        fi
+        printf 'Ошибка: "%s" не похоже на корректное DNS-имя. Попробуйте ещё раз.\n' "$sni" >&2
+        ;;
+      *) printf 'Ошибка: выберите номер от 1 до 4.\n' >&2 ;;
+    esac
+  done
 
   port_number="$xray_port"
 
