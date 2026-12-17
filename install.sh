@@ -17,6 +17,8 @@ xray_port=""
 mtproto_port=""
 server_endpoint=""
 awg_installer_args=()
+xray_link_file=""
+mtproto_link_file=""
 
 cleanup() {
   if [[ -n "$tmp_dir" && -d "$tmp_dir" ]]; then
@@ -144,7 +146,7 @@ install_xray_reality() {
   fi
 
   local port_number sni_choice sni uuid key_output private_key public_key short_id
-  local installer config_tmp link_file
+  local installer config_tmp
 
   printf '\nВыберите SNI для REALITY:\n'
   printf '  1) www.microsoft.com\n'
@@ -252,16 +254,10 @@ EOF
 
   mkdir -p /root/vpn-setup
   chmod 700 /root/vpn-setup
-  link_file="/root/vpn-setup/vless-reality-$(date +%Y%m%d-%H%M%S).txt"
+  xray_link_file="/root/vpn-setup/vless-reality-$(date +%Y%m%d-%H%M%S).txt"
   printf 'vless://%s@%s:%s?encryption=none&flow=xtls-rprx-vision&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=tcp#vpn-setup\n' \
-    "$uuid" "$server_endpoint" "$port_number" "$sni" "$public_key" "$short_id" > "$link_file"
-  chmod 600 "$link_file"
-
-  printf '\nXray VLESS + REALITY запущен.\n'
-  printf 'Ссылка для NekoBox и совместимых VLESS-клиентов:\n\n'
-  cat "$link_file"
-  printf '\n\nКопия ссылки сохранена в %s (доступ только root).\n' "$link_file"
-  printf 'Ссылка содержит секрет доступа — не публикуйте её и не отправляйте посторонним.\n'
+    "$uuid" "$server_endpoint" "$port_number" "$sni" "$public_key" "$short_id" > "$xray_link_file"
+  chmod 600 "$xray_link_file"
   cleanup_tmp_dir
 }
 
@@ -283,7 +279,7 @@ install_mtproto_proxy() {
   local source_dir="$tmp_dir/MTProxy"
   local proxy_secret="$tmp_dir/proxy-secret"
   local proxy_config="$tmp_dir/proxy-multi.conf"
-  local client_secret binary link_file
+  local client_secret binary
 
   printf '\nЗагружается официальный исходный код MTProxy: %s\n' "$MTPROXY_REPOSITORY"
   git clone --depth 1 "$MTPROXY_REPOSITORY" "$source_dir"
@@ -337,13 +333,9 @@ EOF
   open_tcp_firewall_port "$mtproto_port"
 
   install -d -m 700 /root/vpn-setup
-  link_file="/root/vpn-setup/mtproto-proxy-$(date +%Y%m%d-%H%M%S).txt"
-  printf 'tg://proxy?server=%s&port=%s&secret=%s\n' "$server_endpoint" "$mtproto_port" "$client_secret" > "$link_file"
-  chmod 600 "$link_file"
-  printf '\nMTProto Proxy запущен.\nСсылка для Telegram:\n\n'
-  cat "$link_file"
-  printf '\nКопия ссылки сохранена в %s (доступ только root).\n' "$link_file"
-  printf 'Ссылка содержит секрет доступа — не публикуйте её и не отправляйте посторонним.\n'
+  mtproto_link_file="/root/vpn-setup/mtproto-proxy-$(date +%Y%m%d-%H%M%S).txt"
+  printf 'tg://proxy?server=%s&port=%s&secret=%s\n' "$server_endpoint" "$mtproto_port" "$client_secret" > "$mtproto_link_file"
+  chmod 600 "$mtproto_link_file"
   cleanup_tmp_dir
 }
 
@@ -387,6 +379,78 @@ install_amneziawg() {
 
   bash "$AWG_INSTALLER_PATH" "${awg_installer_args[@]}"
   cleanup_tmp_dir
+}
+
+print_amneziawg_summary() {
+  local awg_dir="/root/awg"
+  local awg_pointer="/etc/amneziawg-installer.dir"
+  local candidate=""
+  local config_file
+  local found_clients=0
+  local -a client_files=()
+
+  if [[ -e "$awg_pointer" || -L "$awg_pointer" ]]; then
+    if [[ -f "$awg_pointer" && ! -L "$awg_pointer" ]]; then
+      candidate="$(<"$awg_pointer")"
+      if [[ "$candidate" == /* && -d "$candidate" && -f "$candidate/awgsetup_cfg.init" ]]; then
+        awg_dir="$candidate"
+      else
+        printf 'Не удалось определить каталог AmneziaWG из %s; проверьте его вручную.\n' "$awg_pointer"
+      fi
+    else
+      printf 'Файл указателя AmneziaWG %s некорректен; проверьте каталог конфигураций вручную.\n' "$awg_pointer"
+    fi
+  fi
+
+  printf '\nAmneziaWG:\n'
+  printf '  Серверный конфиг: /etc/amnezia/amneziawg/awg0.conf\n'
+  printf '  Каталог установки и клиентских файлов: %s\n' "$awg_dir"
+  for config_file in "$awg_dir" "$awg_dir/clients"; do
+    [[ -d "$config_file" ]] || continue
+    while IFS= read -r -d '' candidate; do
+      client_files+=("$candidate")
+    done < <(find "$config_file" -maxdepth 1 -type f \( -name '*.conf' -o -name '*.png' -o -name '*.vpnuri' \) -print0)
+  done
+
+  if (( ${#client_files[@]} > 0 )); then
+    printf '  Клиентские конфиги, QR-коды и ссылки:\n'
+    for config_file in "${client_files[@]}"; do
+      printf '    %s\n' "$config_file"
+      found_clients=1
+    done
+  fi
+  if (( ! found_clients )); then
+    printf '  Клиентские файлы пока не найдены. Проверьте каталог выше; если установщик AmneziaWG запросил перезагрузку, продолжите установку сохранённой командой.\n'
+  fi
+}
+
+print_installation_summary() {
+  local awg_selected="$1"
+  printf '\n========== РЕЗУЛЬТАТ УСТАНОВКИ ==========\n'
+
+  if [[ -n "$xray_link_file" ]]; then
+    [[ -s "$xray_link_file" ]] || die "Не найдена сохранённая ссылка Xray: $xray_link_file"
+    printf '\nXray + VLESS + REALITY:\n'
+    printf '  Ссылка для NekoBox и совместимых клиентов:\n  '
+    cat "$xray_link_file"
+    printf '  Конфигурация сервера: %s\n' "$XRAY_CONFIG"
+    printf '  Файл со ссылкой: %s\n' "$xray_link_file"
+  fi
+
+  if [[ -n "$mtproto_link_file" ]]; then
+    [[ -s "$mtproto_link_file" ]] || die "Не найдена сохранённая ссылка MTProto: $mtproto_link_file"
+    printf '\nMTProto Proxy для Telegram:\n'
+    printf '  Ссылка:\n  '
+    cat "$mtproto_link_file"
+    printf '  Конфигурация Telegram: %s/proxy-secret и %s/proxy-multi.conf\n' "$MTPROXY_CONFIG_DIR" "$MTPROXY_CONFIG_DIR"
+    printf '  Файл со ссылкой: %s\n' "$mtproto_link_file"
+  fi
+
+  if (( awg_selected )); then
+    print_amneziawg_summary
+  fi
+
+  printf '\nСсылки содержат секреты доступа. Не публикуйте их и передавайте только доверенным пользователям.\n'
 }
 
 main() {
@@ -465,6 +529,7 @@ main() {
   if (( install_xray )); then install_xray_reality; fi
   if (( install_mtproto )); then install_mtproto_proxy; fi
   if (( install_amneziawg )); then install_amneziawg; fi
+  print_installation_summary "$install_amneziawg"
 }
 
 main "$@"
