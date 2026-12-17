@@ -5,7 +5,7 @@ umask 077
 
 readonly XRAY_CONFIG="/usr/local/etc/xray/config.json"
 readonly XRAY_INSTALLER_URL="https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh"
-readonly XRAY_VERSION="v26.7.28"
+readonly XRAY_VERSION="v26.3.27"
 readonly AWG_INSTALLER_URL="https://github.com/bivlked/amneziawg-installer/releases/latest/download/install_amneziawg.sh"
 readonly AWG_INSTALLER_PATH="/root/vpn-setup/install_amneziawg.sh"
 readonly MTPROXY_REPOSITORY="https://github.com/TelegramMessenger/MTProxy.git"
