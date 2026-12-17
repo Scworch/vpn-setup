@@ -5,6 +5,7 @@ umask 077
 
 readonly XRAY_CONFIG="/usr/local/etc/xray/config.json"
 readonly XRAY_INSTALLER_URL="https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh"
+readonly XRAY_VERSION="v26.7.28"
 readonly AWG_INSTALLER_URL="https://github.com/bivlked/amneziawg-installer/releases/latest/download/install_amneziawg.sh"
 readonly AWG_INSTALLER_PATH="/root/vpn-setup/install_amneziawg.sh"
 readonly MTPROXY_REPOSITORY="https://github.com/TelegramMessenger/MTProxy.git"
@@ -183,9 +184,9 @@ install_xray_reality() {
 
   tmp_dir="$(mktemp -d)"
   installer="$tmp_dir/xray-install.sh"
-  printf '\nЗагружается официальный установщик Xray: %s\n' "$XRAY_INSTALLER_URL"
+  printf '\nУстанавливается Xray-core %s через официальный установщик: %s\n' "$XRAY_VERSION" "$XRAY_INSTALLER_URL"
   download "$XRAY_INSTALLER_URL" "$installer"
-  bash "$installer" install --force
+  bash "$installer" install --version "$XRAY_VERSION" --force
 
   command -v xray >/dev/null 2>&1 || [[ -x /usr/local/bin/xray ]] ||
     die "Официальный установщик завершился, но бинарный файл Xray не найден."
